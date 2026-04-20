@@ -41,6 +41,17 @@ const UI_TEXT = {
   signIn: "Кіру",
   username: "Логин",
   password: "Құпиясөз",
+  fullName: "Аты-жөні",
+  confirmPassword: "Құпиясөзді қайталау",
+  registerTitle: "Қарапайым аккаунт ашу",
+  registerSubtitle: "Кәдімгі қатысушы ретінде тіркеліп, курстарға бірден кіре аласыз.",
+  registerButton: "Тіркелу",
+  registerHint: "Аккаунт осы браузерде жергілікті сақталады. Тіркелгеннен кейін сіз бірден жүйеге кіресіз.",
+  registrationSuccess: "Жаңа қатысушы аккаунты ашылды. Сіз жүйеге кірдіңіз.",
+  invalidFullName: "Аты-жөні кемінде 2 таңбадан тұруы керек.",
+  invalidUsernameLength: "Логин кемінде 3 таңбадан тұруы керек.",
+  invalidPasswordLength: "Құпиясөз кемінде 4 таңбадан тұруы керек.",
+  passwordMismatch: "Құпиясөздер сәйкес келмейді.",
   demoTitle: "Демо аккаунттар",
   demoLearner: "student1 / 1234",
   demoLearner2: "student2 / 1234",
@@ -2532,6 +2543,34 @@ function getCurrentUser(data) {
   return data.users.find((user) => user.id === currentUserId) || null;
 }
 
+function normalizeUsername(username) {
+  return String(username || "")
+    .trim()
+    .toLowerCase();
+}
+
+function createProgressRecord(initialValues = {}) {
+  return {
+    ...Object.fromEntries(courseCatalog.map((course) => [course.id, 0])),
+    ...initialValues,
+  };
+}
+
+function buildParticipantUser({ name, username, password, courseIds, progress = {}, score = 0, access = "active" }) {
+  return {
+    id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    name: String(name || "").trim(),
+    username: normalizeUsername(username),
+    password: String(password || "").trim(),
+    role: "participant",
+    access,
+    courseIds,
+    progress: createProgressRecord(progress),
+    lastActive: new Date().toISOString(),
+    score,
+  };
+}
+
 function getCourse(courseId) {
   return courseCatalog.find((course) => course.id === courseId) || courseCatalog[0];
 }
@@ -3733,14 +3772,12 @@ function renderLogin() {
           </div>
         </section>
         <section class="login-panel">
+          ${
+            appState.loginMessage ? `<div class="message error">${escapeHtml(appState.loginMessage)}</div>` : ""
+          }
           <div class="login-card">
             <h2>${t("loginSubtitle")}</h2>
             <p class="muted">${t("loginCaption")}</p>
-            ${
-              appState.loginMessage
-                ? `<div class="message error">${escapeHtml(appState.loginMessage)}</div>`
-                : ""
-            }
             <form class="login-form" id="login-form">
               <div class="field">
                 <label for="username">${t("username")}</label>
@@ -3751,6 +3788,45 @@ function renderLogin() {
                 <input id="password" name="password" type="password" placeholder="${t("password")}" required />
               </div>
               <button class="btn btn-primary" type="submit">${t("signIn")}</button>
+            </form>
+          </div>
+
+          <div class="login-card">
+            <h3>${t("registerTitle")}</h3>
+            <p class="muted">${t("registerSubtitle")}</p>
+            <form class="login-form register-form" id="register-form">
+              <div class="register-form-grid">
+                <div class="field">
+                  <label for="register-name">${t("fullName")}</label>
+                  <input id="register-name" name="name" placeholder="${t("fullName")}" required />
+                </div>
+                <div class="field">
+                  <label for="register-username">${t("username")}</label>
+                  <input id="register-username" name="username" placeholder="${t("username")}" required />
+                </div>
+                <div class="field">
+                  <label for="register-password">${t("password")}</label>
+                  <input
+                    id="register-password"
+                    name="password"
+                    type="password"
+                    placeholder="${t("password")}"
+                    required
+                  />
+                </div>
+                <div class="field">
+                  <label for="register-password-confirm">${t("confirmPassword")}</label>
+                  <input
+                    id="register-password-confirm"
+                    name="confirmPassword"
+                    type="password"
+                    placeholder="${t("confirmPassword")}"
+                    required
+                  />
+                </div>
+              </div>
+              <p class="form-hint muted">${t("registerHint")}</p>
+              <button class="btn btn-primary" type="submit">${t("registerButton")}</button>
             </form>
             <div class="demo-box">
               <strong>${t("demoTitle")}</strong>
@@ -5366,36 +5442,98 @@ function renderApp() {
 }
 
 function bindLoginEvents() {
-  const form = document.getElementById("login-form");
-  if (!form) {
+  const loginForm = document.getElementById("login-form");
+  const registerForm = document.getElementById("register-form");
+
+  if (loginForm) {
+    loginForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const data = getData();
+      const formData = new FormData(loginForm);
+      const username = normalizeUsername(formData.get("username"));
+      const password = String(formData.get("password") || "").trim();
+      const user = data.users.find(
+        (entry) => normalizeUsername(entry.username) === username && entry.password === password
+      );
+
+      if (!user) {
+        appState.loginMessage = t("invalidLogin");
+        renderApp();
+        return;
+      }
+
+      if (isSuspendedUser(user)) {
+        appState.loginMessage = t("accessDeniedLogin");
+        renderApp();
+        return;
+      }
+
+      user.lastActive = new Date().toISOString();
+      saveData(data);
+      appState.loginMessage = "";
+      appState.activeSection = "dashboard";
+      setCurrentUserId(user.id);
+      renderApp();
+    });
+  }
+
+  if (!registerForm) {
     return;
   }
 
-  form.addEventListener("submit", (event) => {
+  registerForm.addEventListener("submit", (event) => {
     event.preventDefault();
     const data = getData();
-    const formData = new FormData(form);
-    const username = String(formData.get("username") || "").trim();
+    const formData = new FormData(registerForm);
+    const name = String(formData.get("name") || "").trim();
+    const username = normalizeUsername(formData.get("username"));
     const password = String(formData.get("password") || "").trim();
-    const user = data.users.find((entry) => entry.username === username && entry.password === password);
+    const confirmPassword = String(formData.get("confirmPassword") || "").trim();
 
-    if (!user) {
-      appState.loginMessage = t("invalidLogin");
+    if (name.length < 2) {
+      appState.loginMessage = t("invalidFullName");
       renderApp();
       return;
     }
 
-    if (isSuspendedUser(user)) {
-      appState.loginMessage = t("accessDeniedLogin");
+    if (username.length < 3) {
+      appState.loginMessage = t("invalidUsernameLength");
       renderApp();
       return;
     }
 
-    user.lastActive = new Date().toISOString();
+    if (password.length < 4) {
+      appState.loginMessage = t("invalidPasswordLength");
+      renderApp();
+      return;
+    }
+
+    if (password !== confirmPassword) {
+      appState.loginMessage = t("passwordMismatch");
+      renderApp();
+      return;
+    }
+
+    if (data.users.some((entry) => normalizeUsername(entry.username) === username)) {
+      appState.loginMessage = t("duplicateUsername");
+      renderApp();
+      return;
+    }
+
+    const newUser = buildParticipantUser({
+      name,
+      username,
+      password,
+      courseIds: courseCatalog.map((course) => course.id),
+      score: 0,
+    });
+
+    data.users.push(newUser);
     saveData(data);
     appState.loginMessage = "";
     appState.activeSection = "dashboard";
-    setCurrentUserId(user.id);
+    setCurrentUserId(newUser.id);
+    setGlobalMessage(t("registrationSuccess"));
     renderApp();
   });
 }
@@ -5621,33 +5759,26 @@ function bindAdminEvents() {
       const data = getData();
       const formData = new FormData(participantForm);
       const name = String(formData.get("name") || "").trim();
-      const username = String(formData.get("username") || "").trim();
+      const username = normalizeUsername(formData.get("username"));
       const password = String(formData.get("password") || "").trim();
       const courseId = String(formData.get("courseId") || "").trim();
 
-      if (data.users.some((entry) => entry.username === username)) {
+      if (data.users.some((entry) => normalizeUsername(entry.username) === username)) {
         setGlobalMessage(t("duplicateUsername"), "error");
         renderApp();
         return;
       }
 
-      data.users.push({
-        id: `user-${Date.now()}`,
-        name,
-        username,
-        password,
-        role: "participant",
-        access: "active",
-        courseIds: [courseId],
-        progress: {
-          "digital-literacy": 0,
-          "edtech-tools": 0,
-          "blended-learning": 0,
-          [courseId]: 12,
-        },
-        lastActive: new Date().toISOString(),
-        score: 70,
-      });
+      data.users.push(
+        buildParticipantUser({
+          name,
+          username,
+          password,
+          courseIds: [courseId],
+          progress: { [courseId]: 12 },
+          score: 70,
+        })
+      );
 
       saveData(data);
       setGlobalMessage(t("userAdded"));
